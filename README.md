@@ -4,22 +4,22 @@ Send an encrypted message from Alice to Bob and watch their applications obtain 
 
 **This is a quantum key distribution (QKD) simulator.** It uses software-generated random keys and mutual TLS in place of quantum hardware. Use it for learning and testing.
 
-- [Try it on one computer](#try-it-on-one-computer) for an automated demo without Docker.
-- [Run Alice and Bob on two computers](#run-alice-and-bob-on-two-computers) to send your own messages.
-- [Troubleshooting](#troubleshooting) · [How it works](#how-it-works) · [ETSI API](#etsi-key-delivery-api)
+[Setup](#two-computer-setup) · [Troubleshooting](#troubleshooting) · [How it works](#how-it-works) · [ETSI API](#etsi-key-delivery-api)
 
-## Try it on one computer
+## Two-computer setup
 
-You’ll need Git, Python 3.10 or newer with `venv`, OpenSSL and a shell such as Bash. If you already have the repo open, start at the virtual environment step.
+Choose one computer as **Alice** (sender) and the other as **Bob** (receiver). Install Git, Python 3.10 or newer with `venv`, OpenSSL and Docker with Docker Compose on both computers. The commands below use a shell such as Bash.
 
-### 1. Get the code
+### 1. Prepare both computers
+
+Run these commands on **each computer**. If you already have a checkout, open its project folder and skip the clone step.
 
 ```sh
 git clone https://github.com/tylerJ4363/Carrier-Pigeon.git
 cd Carrier-Pigeon
 ```
 
-### 2. Create a virtual environment
+Create a virtual environment on each computer and install the Python dependencies.
 
 ```sh
 python3 -m venv .venv
@@ -29,21 +29,7 @@ python -m pip install -r requirements.txt
 
 Run all commands from the project folder. In each new terminal, run `. .venv/bin/activate` again.
 
-### 3. Run the demo
-
-```sh
-python smoke.py
-```
-
-Look for **`Two-KME smoke test passed`** at the end. You’ll see some HTTP errors along the way. The test deliberately tries an offline server, invalid requests and unauthorized operations.
-
-The demo creates temporary certificates, starts both key servers and Bob’s receiver, exchanges encrypted messages and rotates keys. It uses local ports 18010, 18011, 18012 and 18020, then shuts everything down. Your existing certificates stay untouched.
-
-## Run Alice and Bob on two computers
-
-Choose one computer as **Alice** (sender) and the other as **Bob** (receiver). Complete steps 1 and 2 above on **both** computers and install Docker with Docker Compose on each.
-
-### 1. Pair the computers once
+### 2. Pair the computers once
 
 Generate certificates for the role each computer will play.
 
@@ -72,7 +58,7 @@ done
 
 Certificates last 365 days. To replace them, stop the services, move the existing role folder aside, then repeat pairing.
 
-### 2. Start Bob
+### 3. Start Bob
 
 Bob needs to accept TCP connections from Alice on ports **8011** and **8020**. Both listeners bind to all interfaces by default. Restrict access to Alice on your network.
 
@@ -83,7 +69,7 @@ ROLE=bob python sae.py
 
 Leave this terminal open. Bob waits here for Alice’s messages.
 
-### 3. Start Alice
+### 4. Start Alice
 
 Replace `192.0.2.10` with Bob’s IP address or DNS name. Both Alice’s computer and its Docker container must be able to reach it.
 
@@ -102,14 +88,14 @@ Bob replied "Received"
 
 Bob’s terminal should show `Alice sent "Hello Bob!"`. Bob replies automatically. To customize his reply, restart his Python process with `BOB_REPLY="Got it" ROLE=bob python sae.py`.
 
-### 4. End the conversation
+### 5. End the conversation
 
 | Computer | Exit the app | Stop the key server |
 | --- | --- | --- |
 | Alice | Type `/quit` | `docker compose --profile alice down` |
 | Bob | Press Ctrl+C | `docker compose --profile bob down` |
 
-To reconnect, repeat steps 2 and 3. You can reuse the paired certificates.
+To reconnect, repeat steps 3 and 4. You can reuse the paired certificates.
 
 ## Troubleshooting
 
@@ -141,17 +127,11 @@ Alice KME  ─────── simulated key sync ───────► Bob
 3. Alice’s app sends Bob the key IDs. Bob uses them to retrieve the same keys from his local KME.
 4. Alice encrypts messages with one key. Bob encrypts replies with the other. All three connections also use mutual TLS.
 
-### Try key rotation
+### Session limits and key rotation
 
-With Bob running, exit Alice’s interactive prompt and run this in the same terminal.
+By default, Alice rotates both keys before sending the next message after **100 exchanges or 300 seconds**, whichever comes first. Set `SESSION_MESSAGES` and `SESSION_SECONDS` on both hosts to use matching limits.
 
-```sh
-SESSION_MESSAGES=2 ROLE=alice python sae.py "one" "two" "three"
-```
-
-The third exchange uses a fresh key pair. By default Alice rotates keys before the next send after **100 exchanges or 300 seconds**, whichever comes first. Set `SESSION_MESSAGES` and `SESSION_SECONDS` on both hosts to use matching limits.
-
-The demo supports one conversation at a time. AES-256-GCM uses separate 96-bit nonce counters for each direction. Both key IDs and the direction are authenticated. Each receiver accepts only the next sequence number. Messages are limited to 32 KiB of UTF-8. Session state lives in memory and failed sends are never retried automatically.
+Carrier-Pigeon supports one conversation at a time. AES-256-GCM uses separate 96-bit nonce counters for each direction. Both key IDs and the direction are authenticated. Each receiver accepts only the next sequence number. Messages are limited to 32 KiB of UTF-8. Session state lives in memory and failed sends are never retried automatically.
 
 ## ETSI key delivery API
 
@@ -200,5 +180,3 @@ key on Bob. There is no automatic retry or expiry.
 | [keys/](keys/) | Generate, store and redeem keys |
 | [transport.py](transport.py) | Send authenticated HTTPS requests |
 | [tests/](tests/) | Test key storage, encrypted sessions and the full exchange |
-
-Run the unit tests with `python -m unittest discover` and the two-KME integration test with `python smoke.py`.
