@@ -47,14 +47,7 @@ Each command creates two identities, one for the messaging app and one for its k
 | Alice’s `certs/alice/` | `alice.crt.pem` and `alice-kme.crt.pem` | Bob’s `certs/bob/` |
 | Bob’s `certs/bob/` | `bob.crt.pem` and `bob-kme.crt.pem` | Alice’s `certs/alice/` |
 
-Use a trusted transfer method. Run this on both computers and compare the SHA-256 fingerprints for each matching filename over a trusted channel.
-
-```sh
-for file in certs/*/*.crt.pem; do
-  echo "$file"
-  openssl x509 -in "$file" -noout -fingerprint -sha256
-done
-```
+Use a trusted channel to transfer the public certificates.
 
 Certificates last 365 days. To replace them, stop the services, move the existing role folder aside, then repeat pairing.
 
@@ -102,7 +95,7 @@ To reconnect, repeat steps 3 and 4. You can reuse the paired certificates.
 | Symptom | What to check |
 | --- | --- |
 | Python cannot find Flask or cryptography | Activate the virtual environment and run `python -m pip install -r requirements.txt`. |
-| Certificate verification fails | Check the filenames, expiry dates and fingerprints on both machines. Use the public certificates from the current pairing. |
+| Certificate verification fails | Check the filenames and expiry dates on both machines. Use the public certificates from the current pairing. |
 | Alice gets a connection error | Confirm Bob’s Python process is running and port 8020 is reachable. Check `echo "$BOB_HOST"` in Alice’s terminal. |
 | Key requests return HTTP 503 | Check Bob’s key server and port 8011. Run `docker compose --profile bob logs --tail=50` on Bob. |
 | A session expires or delivery fails | Start a new conversation. Check Bob’s terminal before resending because the last message may already have arrived. |
