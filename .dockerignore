@@ -1,0 +1,9 @@
+*
+!app.py
+!transport.py
+!requirements.txt
+!keys/
+!network/
+!router/
+!server/
+**/__pycache__/

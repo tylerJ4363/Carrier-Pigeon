@@ -1,0 +1,36 @@
+x-kme: &kme
+  build: .
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8010), 2).close()"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+
+services:
+  alice:
+    <<: *kme
+    profiles: [alice]
+    environment:
+      ROLE: alice
+      BOB_HOST: ${BOB_HOST:-}
+    ports:
+      - "127.0.0.1:8010:8010"
+    volumes:
+      - ./certs/alice/alice-kme.key.pem:/app/certs/alice/alice-kme.key.pem:ro
+      - ./certs/alice/alice-kme.crt.pem:/app/certs/alice/alice-kme.crt.pem:ro
+      - ./certs/alice/alice.crt.pem:/app/certs/alice/alice.crt.pem:ro
+      - ./certs/alice/bob-kme.crt.pem:/app/certs/alice/bob-kme.crt.pem:ro
+  bob:
+    <<: *kme
+    profiles: [bob]
+    environment:
+      ROLE: bob
+    ports:
+      - "127.0.0.1:8010:8010"
+      - "8011:8011"
+    volumes:
+      - ./certs/bob/bob-kme.key.pem:/app/certs/bob/bob-kme.key.pem:ro
+      - ./certs/bob/bob-kme.crt.pem:/app/certs/bob/bob-kme.crt.pem:ro
+      - ./certs/bob/bob.crt.pem:/app/certs/bob/bob.crt.pem:ro
+      - ./certs/bob/alice-kme.crt.pem:/app/certs/bob/alice-kme.crt.pem:ro
