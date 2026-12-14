@@ -1,37 +1,25 @@
 # Carrier-Pigeon
 
-Run this repo on both machines. Each host runs a KME in Docker and a Python
-SAE on the host. The SAEs exchange AES-256-GCM messages over mutual TLS.
+Send an encrypted message from Alice to Bob and watch their applications obtain matching keys from two local key servers. Bob prints the message and sends an encrypted automatic reply.
 
-```text
-Alice's machine                         Bob's machine
-Alice SAE ◄── IDs and messages (8020) ─► Bob SAE
-    │                                      │
-    │ enc_keys (localhost:8010)            │ dec_keys (localhost:8010)
-    ▼                                      ▼
-Alice KME ─────── key sync (8011) ────► Bob KME
+**This is a quantum key distribution (QKD) simulator.** It uses software-generated random keys and mutual TLS in place of quantum hardware. Use it for learning and testing.
+
+- [Try it on one computer](#try-it-on-one-computer) for an automated demo without Docker.
+- [Run Alice and Bob on two computers](#run-alice-and-bob-on-two-computers) to send your own messages.
+- [Troubleshooting](#troubleshooting) · [How it works](#how-it-works) · [ETSI API](#etsi-key-delivery-api)
+
+## Try it on one computer
+
+You’ll need Git, Python 3.10 or newer with `venv`, OpenSSL and a shell such as Bash. If you already have the repo open, start at the virtual environment step.
+
+### 1. Get the code
+
+```sh
+git clone https://github.com/tylerJ4363/Carrier-Pigeon.git
+cd Carrier-Pigeon
 ```
 
-This is a simulator. Alice's KME generates random bytes and sends them to
-Bob's KME over mutual TLS. It waits for confirmation before returning the
-keys to Alice. Alice sends two key IDs to Bob, who retrieves both keys from his local KME.
-This simulator has no physical QKD link.
-
-## Code layout
-
-`app.py` starts the KME. Flask routes in `router/external.py` handle the
-local SAE API. Bob's separate sync listener registers only `router/internal.py`.
-The `keys/` package handles generation, supply limits and one-time storage.
-`network/synchronization.py` handles KME delivery. The HTTPS client lives in
-`transport.py` and `server/` contains Flask setup, authorization and TLS.
-`sae.py` runs the demo client or receiver.
-
-## Pair two fresh checkouts
-
-Install Docker with Compose, Python 3.10+ and OpenSSL. Run commands from
-the repo root. On each host install the SAE and test dependencies once.
-Activate the virtual environment in each new shell. Docker installs its
-own copy of the dependencies when building the KME.
+### 2. Create a virtual environment
 
 ```sh
 python3 -m venv .venv
@@ -39,69 +27,131 @@ python3 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-On Alice's machine run `sh certs/generate.sh alice`. On Bob's
-machine run `sh certs/generate.sh bob`. Each command creates two identities
-and refuses to overwrite an existing role directory.
+Run all commands from the project folder. In each new terminal, run `. .venv/bin/activate` again.
 
-Exchange only these public certificates over a trusted channel. Verify their
-SHA-256 fingerprints with each other before starting the services.
+### 3. Run the demo
 
-| Copy from | Destination directory on the other machine |
+```sh
+python smoke.py
+```
+
+Look for **`Two-KME smoke test passed`** at the end. You’ll see some HTTP errors along the way. The test deliberately tries an offline server, invalid requests and unauthorized operations.
+
+The demo creates temporary certificates, starts both key servers and Bob’s receiver, exchanges encrypted messages and rotates keys. It uses local ports 18010, 18011, 18012 and 18020, then shuts everything down. Your existing certificates stay untouched.
+
+## Run Alice and Bob on two computers
+
+Choose one computer as **Alice** (sender) and the other as **Bob** (receiver). Complete steps 1 and 2 above on **both** computers and install Docker with Docker Compose on each.
+
+### 1. Pair the computers once
+
+Generate certificates for the role each computer will play.
+
+| Computer | Run in the project folder |
 | --- | --- |
-| Alice's `certs/alice/alice.crt.pem` and `certs/alice/alice-kme.crt.pem` | Bob's `certs/bob/` |
-| Bob's `certs/bob/bob.crt.pem` and `certs/bob/bob-kme.crt.pem` | Alice's `certs/alice/` |
+| Alice | `sh certs/generate.sh alice` |
+| Bob | `sh certs/generate.sh bob` |
 
-Keep every `*.key.pem` on its originating host. Each connection trusts the
-specific peer certificate for that channel. Certificates expire after 365
-days. To rotate, stop the services, move the role directory aside, regenerate
-and repeat pairing.
+Each command creates two identities, one for the messaging app and one for its key server. The script stops if the role folder already exists.
 
-## Start Bob first
+**Share only the four public certificates listed below. Keep every `*.key.pem` file on the computer that generated it.**
 
-Allow TCP 8011 and 8020 from Alice on Bob's network. Both listeners bind
-all interfaces by default. The local KME API binds only to host loopback.
+| From | Files | Copy into |
+| --- | --- | --- |
+| Alice’s `certs/alice/` | `alice.crt.pem` and `alice-kme.crt.pem` | Bob’s `certs/bob/` |
+| Bob’s `certs/bob/` | `bob.crt.pem` and `bob-kme.crt.pem` | Alice’s `certs/alice/` |
+
+Use a trusted transfer method. Run this on both computers and compare the SHA-256 fingerprints for each matching filename over a trusted channel.
+
+```sh
+for file in certs/*/*.crt.pem; do
+  echo "$file"
+  openssl x509 -in "$file" -noout -fingerprint -sha256
+done
+```
+
+Certificates last 365 days. To replace them, stop the services, move the existing role folder aside, then repeat pairing.
+
+### 2. Start Bob
+
+Bob needs to accept TCP connections from Alice on ports **8011** and **8020**. Both listeners bind to all interfaces by default. Restrict access to Alice on your network.
 
 ```sh
 docker compose --profile bob up --build -d
-ROLE=bob python3 sae.py
+ROLE=bob python sae.py
 ```
 
-Leave Bob's SAE running. It contacts Bob's local KME when IDs arrive.
+Leave this terminal open. Bob waits here for Alice’s messages.
 
-## Send from Alice
+### 3. Start Alice
 
-Replace the example address with Bob's IP or DNS name reachable from both
-Alice's host and Docker container.
+Replace `192.0.2.10` with Bob’s IP address or DNS name. Both Alice’s computer and its Docker container must be able to reach it.
 
 ```sh
 export BOB_HOST=192.0.2.10
 docker compose --profile alice up --build -d
-ROLE=alice python3 sae.py --interactive
+ROLE=alice python sae.py --interactive
 ```
 
-Type a message and press Enter. Bob prints the plaintext locally and sends
-an encrypted automatic reply (default `Received`, configurable with
-`BOB_REPLY` on Bob). Type `/quit` to close. Running without arguments sends
-one greeting. For a short rotation demo, use this command on Alice.
+Type a message at the prompt and press Enter. Alice should see something like this.
+
+```text
+Alice> Hello Bob!
+Bob replied "Received"
+```
+
+Bob’s terminal should show `Alice sent "Hello Bob!"`. Bob replies automatically. To customize his reply, restart his Python process with `BOB_REPLY="Got it" ROLE=bob python sae.py`.
+
+### 4. End the conversation
+
+| Computer | Exit the app | Stop the key server |
+| --- | --- | --- |
+| Alice | Type `/quit` | `docker compose --profile alice down` |
+| Bob | Press Ctrl+C | `docker compose --profile bob down` |
+
+To reconnect, repeat steps 2 and 3. You can reuse the paired certificates.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Python cannot find Flask or cryptography | Activate the virtual environment and run `python -m pip install -r requirements.txt`. |
+| Certificate verification fails | Check the filenames, expiry dates and fingerprints on both machines. Use the public certificates from the current pairing. |
+| Alice gets a connection error | Confirm Bob’s Python process is running and port 8020 is reachable. Check `echo "$BOB_HOST"` in Alice’s terminal. |
+| Key requests return HTTP 503 | Check Bob’s key server and port 8011. Run `docker compose --profile bob logs --tail=50` on Bob. |
+| A session expires or delivery fails | Start a new conversation. Check Bob’s terminal before resending because the last message may already have arrived. |
+
+## How it works
+
+Each machine runs a **Secure Application Entity (SAE)**, the Python messaging app, and a **Key Management Entity (KME)**, the key server in Docker.
+
+```text
+Alice’s computer                              Bob’s computer
+
+Alice SAE  ◄──── key IDs and messages ──────► Bob SAE
+    │                    8020                    │
+    │ localhost:8010              localhost:8010 │
+    ▼                                            ▼
+Alice KME  ─────── simulated key sync ───────► Bob KME
+                         8011
+```
+
+1. Alice’s app requests two 256-bit keys from her local KME.
+2. Alice’s KME sends the keys to Bob’s KME and waits for confirmation.
+3. Alice’s app sends Bob the key IDs. Bob uses them to retrieve the same keys from his local KME.
+4. Alice encrypts messages with one key. Bob encrypts replies with the other. All three connections also use mutual TLS.
+
+### Try key rotation
+
+With Bob running, exit Alice’s interactive prompt and run this in the same terminal.
 
 ```sh
-SESSION_MESSAGES=2 ROLE=alice python3 sae.py "one" "two" "three"
+SESSION_MESSAGES=2 ROLE=alice python sae.py "one" "two" "three"
 ```
 
-The third exchange uses a fresh key pair. `session.py` uses separate
-256-bit keys for requests and replies, with independent 96-bit counter
-nonces. Both key IDs and direction are authenticated. Each receiver accepts
-only the next sequence number. Each message is limited to 32 KiB of UTF-8.
+The third exchange uses a fresh key pair. By default Alice rotates keys before the next send after **100 exchanges or 300 seconds**, whichever comes first. Set `SESSION_MESSAGES` and `SESSION_SECONDS` on both hosts to use matching limits.
 
-Alice rotates both keys before the next send after 100 exchanges or 300
-seconds, whichever comes first. Set `SESSION_MESSAGES` and `SESSION_SECONDS`
-on both hosts for matching limits. Bob checks expiry on incoming messages.
-One conversation runs at a time. Session state is in memory. If delivery
-fails, start a new session and check whether Bob received the last message
-before resending. The application does not automatically retry.
-
-Stop Bob's listener with Ctrl+C and run `docker compose --profile bob down`
-on Bob and `docker compose --profile alice down` on Alice.
+The demo supports one conversation at a time. AES-256-GCM uses separate 96-bit nonce counters for each direction. Both key IDs and the direction are authenticated. Each receiver accepts only the next sequence number. Messages are limited to 32 KiB of UTF-8. Session state lives in memory and failed sends are never retried automatically.
 
 ## ETSI key delivery API
 
@@ -139,9 +189,16 @@ when issuance is available. Bob stores already allocated keys in memory
 until retrieval or restart. An interrupted exchange can leave an unclaimed
 key on Bob. There is no automatic retry or expiry.
 
-## Test locally
+## Explore the code
 
-Run `python3 smoke.py` with OpenSSL available. It creates temporary certificates
-and runs both KMEs and Bob's SAE on loopback ports 18010, 18011, 18012 and
-18020. It checks offline sync, identity isolation, ID delivery, matching key
-material and one-time retrieval. Docker is optional for this test.
+| Start here | What it does |
+| --- | --- |
+| [sae.py](sae.py) and [session.py](session.py) | Send messages, encrypt replies and rotate keys |
+| [app.py](app.py) and [server/](server/) | Start the KME and configure Flask, TLS and authorization |
+| [router/external.py](router/external.py) | Handle local ETSI API requests |
+| [network/synchronization.py](network/synchronization.py) and [router/internal.py](router/internal.py) | Transfer keys between KMEs |
+| [keys/](keys/) | Generate, store and redeem keys |
+| [transport.py](transport.py) | Send authenticated HTTPS requests |
+| [tests/](tests/) | Test key storage, encrypted sessions and the full exchange |
+
+Run the unit tests with `python -m unittest discover` and the two-KME integration test with `python smoke.py`.
